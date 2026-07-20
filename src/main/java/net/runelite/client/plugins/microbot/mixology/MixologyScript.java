@@ -157,6 +157,7 @@ public class MixologyScript extends Script {
                         break;
                     case REFINER:
                         String herb = "";
+                        String grimyHerb = "";
                         String unfinishedPotion = "";
                         WorldPoint bankLocation = new WorldPoint(1398, 9313, 0);
                         if (Rs2Player.getWorldLocation().distanceTo(bankLocation) > 10) {
@@ -164,9 +165,48 @@ public class MixologyScript extends Script {
                             return;
                         }
 
+                        /*
+                         * Always re-check the hopper before refining another inventory.
+                         * This prevents the script from remaining stuck in REFINER and
+                         * producing more paste after the lab already has enough deposited.
+                         */
+                        int moxDepositAmount = Integer.parseInt(Rs2Widget.getWidget(882, 2).getDynamicChildren()[8].getText());
+                        int agaDepositAmount = Integer.parseInt(Rs2Widget.getWidget(882, 2).getDynamicChildren()[11].getText());
+                        int lyeDepositAmount = Integer.parseInt(Rs2Widget.getWidget(882, 2).getDynamicChildren()[14].getText());
+
+                        if (moxDepositAmount >= 100 && agaDepositAmount >= 100 && lyeDepositAmount >= 100) {
+                            if (Rs2Inventory.hasItem(config.agaHerb().toString())
+                                    || Rs2Inventory.hasItem("Grimy " + config.agaHerb().toString())
+                                    || Rs2Inventory.hasItem(config.lyeHerb().toString())
+                                    || Rs2Inventory.hasItem("Grimy " + config.lyeHerb().toString())
+                                    || Rs2Inventory.hasItem(config.moxHerb().toString())
+                                    || Rs2Inventory.hasItem("Grimy " + config.moxHerb().toString())
+                                    || Rs2Inventory.hasItem(config.agaHerb().toString() + " potion (unf)")
+                                    || Rs2Inventory.hasItem(config.lyeHerb().toString() + " potion (unf)")
+                                    || Rs2Inventory.hasItem(config.moxHerb().toString() + " potion (unf)")) {
+                                if (Rs2Bank.openBank()) {
+                                    sleepUntil(Rs2Bank::isOpen);
+                                    Rs2Bank.depositAll();
+                                    Rs2Bank.closeBank();
+                                }
+                                return;
+                            }
+
+                            mixologyState = MixologyState.MIX_POTION_STAGE_1;
+                            return;
+                        }
+
+                        /*
+                         * Keep the existing refining behaviour. The inventory may contain
+                         * a clean herb, a grimy herb, or an unfinished potion selected by
+                         * the bank logic below. No unfinished potions are created here.
+                         */
                         if (Rs2Inventory.hasItem(config.agaHerb().toString())
+                                || Rs2Inventory.hasItem("Grimy " + config.agaHerb().toString())
                                 || Rs2Inventory.hasItem(config.lyeHerb().toString())
+                                || Rs2Inventory.hasItem("Grimy " + config.lyeHerb().toString())
                                 || Rs2Inventory.hasItem(config.moxHerb().toString())
+                                || Rs2Inventory.hasItem("Grimy " + config.moxHerb().toString())
                                 || Rs2Inventory.hasItem(config.agaHerb().toString() + " potion (unf)")
                                 || Rs2Inventory.hasItem(config.lyeHerb().toString() + " potion (unf)")
                                 || Rs2Inventory.hasItem(config.moxHerb().toString() + " potion (unf)")) {
@@ -182,29 +222,16 @@ public class MixologyScript extends Script {
                         if (Rs2Bank.openBank()) {
                             sleepUntil(Rs2Bank::isOpen);
 
-                            int moxDepositAmount = Integer.parseInt(Rs2Widget.getWidget(882, 2).getDynamicChildren()[8].getText());
-                            int agaDepositAmount = Integer.parseInt(Rs2Widget.getWidget(882, 2).getDynamicChildren()[11].getText());
-                            int lyeDepositAmount = Integer.parseInt(Rs2Widget.getWidget(882, 2).getDynamicChildren()[14].getText());
-
                             moxPasteAmount = moxDepositAmount + Rs2Bank.count(ItemID.MM_MOX_PASTE) + Rs2Inventory.itemQuantity(ItemID.MM_MOX_PASTE);
                             agaPasteAmount = agaDepositAmount + Rs2Bank.count(ItemID.MM_AGA_PASTE) + Rs2Inventory.itemQuantity(ItemID.MM_AGA_PASTE);
                             lyePasteAmount = lyeDepositAmount + Rs2Bank.count(ItemID.MM_LYE_PASTE) + Rs2Inventory.itemQuantity(ItemID.MM_LYE_PASTE);
 
-                            if (moxDepositAmount >= 100 && agaDepositAmount >= 100 && lyeDepositAmount >= 100) {
-                                Rs2Bank.closeBank();
-                                mixologyState = MixologyState.MIX_POTION_STAGE_1;
-                                return;
-                            }
-
                             if (moxPasteAmount < config.amtMoxHerb()) {
                                 herb = config.moxHerb().toString();
-                                unfinishedPotion = herb + " potion (unf)";
                             } else if (lyePasteAmount < config.amtLyeHerb()) {
                                 herb = config.lyeHerb().toString();
-                                unfinishedPotion = herb + " potion (unf)";
                             } else if (agaPasteAmount < config.amtAgaHerb()) {
                                 herb = config.agaHerb().toString();
-                                unfinishedPotion = herb + " potion (unf)";
                             } else {
                                 Rs2Bank.depositAll();
                                 Rs2Bank.withdrawAll(ItemID.MM_MOX_PASTE);
@@ -215,12 +242,19 @@ public class MixologyScript extends Script {
                                 return;
                             }
 
+                            grimyHerb = "Grimy " + herb;
+                            unfinishedPotion = herb + " potion (unf)";
+
                             Rs2Bank.depositAll();
 
-                            if (Rs2Bank.hasItem(herb, true)) {
-                                Rs2Bank.withdrawAll(herb, true);
-                            } else if (Rs2Bank.hasItem(unfinishedPotion, true)) {
-                                Rs2Bank.withdrawAll(unfinishedPotion, true);
+                            // Priority: clean herb -> grimy herb -> existing unfinished potion.
+                            // The script does not create unfinished potions because doing so gives no XP.
+                            if (Rs2Bank.hasItem(herb, false)) {
+                                Rs2Bank.withdrawAll(herb, false);
+                            } else if (Rs2Bank.hasItem(grimyHerb, false)) {
+                                Rs2Bank.withdrawAll(grimyHerb, false);
+                            } else if (Rs2Bank.hasItem(unfinishedPotion, false)) {
+                                Rs2Bank.withdrawAll(unfinishedPotion, false);
                             } else {
                                 Rs2Bank.closeBank();
                                 mixologyState = MixologyState.MIX_POTION_STAGE_1;
