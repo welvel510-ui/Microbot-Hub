@@ -32,7 +32,7 @@ import static net.runelite.client.plugins.microbot.mixology.enums.AlchemyObject.
 public class MixologyScript extends Script {
     private static final Integer DIGWEED = ItemID.MM_LAB_SPECIAL_HERB;
 
-    public java.util.List<PotionOrder> potionOrders = Collections.emptyList();
+    public List<PotionOrder> potionOrders = Collections.emptyList();
 
     public static MixologyState mixologyState = MixologyState.IDLE;
     public static int lyePasteAmount, agaPasteAmount, moxPasteAmount = 0;
@@ -157,13 +157,59 @@ public class MixologyScript extends Script {
                         break;
                     case REFINER:
                         String herb = "";
+                        String grimyHerb = "";
+                        String unfinishedPotion = "";
                         WorldPoint bankLocation = new WorldPoint(1398, 9313, 0);
                         if (Rs2Player.getWorldLocation().distanceTo(bankLocation) > 10) {
                             Rs2Walker.walkTo(bankLocation);
                             return;
                         }
 
-                        if (Rs2Inventory.hasItem(config.agaHerb().toString()) || Rs2Inventory.hasItem(config.lyeHerb().toString()) || Rs2Inventory.hasItem(config.moxHerb().toString())) {
+                        /*
+                         * Always re-check the hopper before refining another inventory.
+                         * This prevents the script from remaining stuck in REFINER and
+                         * producing more paste after the lab already has enough deposited.
+                         */
+                        int moxDepositAmount = Integer.parseInt(Rs2Widget.getWidget(882, 2).getDynamicChildren()[8].getText());
+                        int agaDepositAmount = Integer.parseInt(Rs2Widget.getWidget(882, 2).getDynamicChildren()[11].getText());
+                        int lyeDepositAmount = Integer.parseInt(Rs2Widget.getWidget(882, 2).getDynamicChildren()[14].getText());
+
+                        if (moxDepositAmount >= 100 && agaDepositAmount >= 100 && lyeDepositAmount >= 100) {
+                            if (Rs2Inventory.hasItem(config.agaHerb().toString())
+                                    || Rs2Inventory.hasItem("Grimy " + config.agaHerb().toString())
+                                    || Rs2Inventory.hasItem(config.lyeHerb().toString())
+                                    || Rs2Inventory.hasItem("Grimy " + config.lyeHerb().toString())
+                                    || Rs2Inventory.hasItem(config.moxHerb().toString())
+                                    || Rs2Inventory.hasItem("Grimy " + config.moxHerb().toString())
+                                    || Rs2Inventory.hasItem(config.agaHerb().toString() + " potion (unf)")
+                                    || Rs2Inventory.hasItem(config.lyeHerb().toString() + " potion (unf)")
+                                    || Rs2Inventory.hasItem(config.moxHerb().toString() + " potion (unf)")) {
+                                if (Rs2Bank.openBank()) {
+                                    sleepUntil(Rs2Bank::isOpen);
+                                    Rs2Bank.depositAll();
+                                    Rs2Bank.closeBank();
+                                }
+                                return;
+                            }
+
+                            mixologyState = MixologyState.MIX_POTION_STAGE_1;
+                            return;
+                        }
+
+                        /*
+                         * Keep the existing refining behaviour. The inventory may contain
+                         * a clean herb, a grimy herb, or an unfinished potion selected by
+                         * the bank logic below. No unfinished potions are created here.
+                         */
+                        if (Rs2Inventory.hasItem(config.agaHerb().toString())
+                                || Rs2Inventory.hasItem("Grimy " + config.agaHerb().toString())
+                                || Rs2Inventory.hasItem(config.lyeHerb().toString())
+                                || Rs2Inventory.hasItem("Grimy " + config.lyeHerb().toString())
+                                || Rs2Inventory.hasItem(config.moxHerb().toString())
+                                || Rs2Inventory.hasItem("Grimy " + config.moxHerb().toString())
+                                || Rs2Inventory.hasItem(config.agaHerb().toString() + " potion (unf)")
+                                || Rs2Inventory.hasItem(config.lyeHerb().toString() + " potion (unf)")
+                                || Rs2Inventory.hasItem(config.moxHerb().toString() + " potion (unf)")) {
                             Microbot.getRs2TileObjectCache().query().withId(ObjectID.MM_LAB_MILL).interact();
                             Rs2Player.waitForAnimation();
                             sleepGaussian(450, 150);
@@ -172,11 +218,14 @@ public class MixologyScript extends Script {
                             }
                             return;
                         }
+
                         if (Rs2Bank.openBank()) {
                             sleepUntil(Rs2Bank::isOpen);
-                            moxPasteAmount = Rs2Bank.count(ItemID.MM_MOX_PASTE);
-                            lyePasteAmount = Rs2Bank.count(ItemID.MM_LYE_PASTE);
-                            agaPasteAmount = Rs2Bank.count(ItemID.MM_AGA_PASTE);
+
+                            moxPasteAmount = moxDepositAmount + Rs2Bank.count(ItemID.MM_MOX_PASTE) + Rs2Inventory.itemQuantity(ItemID.MM_MOX_PASTE);
+                            agaPasteAmount = agaDepositAmount + Rs2Bank.count(ItemID.MM_AGA_PASTE) + Rs2Inventory.itemQuantity(ItemID.MM_AGA_PASTE);
+                            lyePasteAmount = lyeDepositAmount + Rs2Bank.count(ItemID.MM_LYE_PASTE) + Rs2Inventory.itemQuantity(ItemID.MM_LYE_PASTE);
+
                             if (moxPasteAmount < config.amtMoxHerb()) {
                                 herb = config.moxHerb().toString();
                             } else if (lyePasteAmount < config.amtLyeHerb()) {
@@ -184,22 +233,34 @@ public class MixologyScript extends Script {
                             } else if (agaPasteAmount < config.amtAgaHerb()) {
                                 herb = config.agaHerb().toString();
                             } else {
-                                if (Rs2Bank.openBank()) {
-                                    Rs2Bank.depositAll();
-                                    Rs2Bank.withdrawAll(ItemID.MM_MOX_PASTE);
-                                    Rs2Bank.withdrawAll(ItemID.MM_LYE_PASTE);
-                                    Rs2Bank.withdrawAll(ItemID.MM_AGA_PASTE);
-                                    mixologyState = MixologyState.DEPOSIT_HOPPER;
-                                    return;
-                                }
-                            }
-                            Rs2Bank.depositAll();
-                            if (!Rs2Bank.hasItem(herb, true)) {
-                                Microbot.showMessage("Failed to find " + herb + " in your bank. Shutting down script...");
-                                shutdown();
+                                Rs2Bank.depositAll();
+                                Rs2Bank.withdrawAll(ItemID.MM_MOX_PASTE);
+                                Rs2Bank.withdrawAll(ItemID.MM_LYE_PASTE);
+                                Rs2Bank.withdrawAll(ItemID.MM_AGA_PASTE);
+                                Rs2Bank.closeBank();
+                                mixologyState = MixologyState.DEPOSIT_HOPPER;
                                 return;
                             }
-                            Rs2Bank.withdrawAll(herb, true);
+
+                            grimyHerb = "Grimy " + herb;
+                            unfinishedPotion = herb + " potion (unf)";
+
+                            Rs2Bank.depositAll();
+
+                            // Priority: clean herb -> grimy herb -> existing unfinished potion.
+                            // The script does not create unfinished potions because doing so gives no XP.
+                            if (Rs2Bank.hasItem(herb, false)) {
+                                Rs2Bank.withdrawAll(herb, false);
+                            } else if (Rs2Bank.hasItem(grimyHerb, false)) {
+                                Rs2Bank.withdrawAll(grimyHerb, false);
+                            } else if (Rs2Bank.hasItem(unfinishedPotion, false)) {
+                                Rs2Bank.withdrawAll(unfinishedPotion, false);
+                            } else {
+                                Rs2Bank.closeBank();
+                                mixologyState = MixologyState.MIX_POTION_STAGE_1;
+                                return;
+                            }
+
                             Rs2Bank.closeBank();
                             sleepGaussian(600, 150);
                         }
@@ -252,10 +313,10 @@ public class MixologyScript extends Script {
                         break;
                     case TAKE_FROM_MIXIN_VESSEL:
                         Microbot.getRs2TileObjectCache().query().withId(MIXING_VESSEL.objectId()).interact();
-                        boolean result = Rs2Inventory.waitForInventoryChanges(5000);
-                        if (result) {
-                            mixologyState = MixologyState.MIX_POTION_STAGE_1;
-                        }
+
+                        Rs2Inventory.waitForInventoryChanges(3000);
+
+                        mixologyState = MixologyState.MIX_POTION_STAGE_1;
                         break;
                     case MIX_POTION_STAGE_2:
 
@@ -389,7 +450,7 @@ public class MixologyScript extends Script {
             int sceneY = model.getLocalLocation().getSceneY();
             net.runelite.api.Tile tile = scene.getTiles()[plane][sceneX][sceneY];
             if (tile == null || tile.getGameObjects() == null) return false;
-            for (net.runelite.api.GameObject go : tile.getGameObjects()) {
+            for (GameObject go : tile.getGameObjects()) {
                 if (go != null && go.getId() == alchemyObject.objectId() && go.getRenderable() instanceof DynamicObject) {
                     int animId = ((DynamicObject) go.getRenderable()).getAnimation().getId();
                     for (int id : animationIds) {
@@ -455,7 +516,7 @@ public class MixologyScript extends Script {
                 net.runelite.api.Scene scene = Microbot.getClient().getTopLevelWorldView().getScene();
                 net.runelite.api.Tile tile = scene.getTiles()[m.getWorldLocation().getPlane()][m.getLocalLocation().getSceneX()][m.getLocalLocation().getSceneY()];
                 if (tile != null && tile.getGameObjects() != null) {
-                    for (net.runelite.api.GameObject go : tile.getGameObjects()) {
+                    for (GameObject go : tile.getGameObjects()) {
                         if (go != null && go.getId() == mixerModels[i].getId() && go.getRenderable() instanceof DynamicObject) {
                             animId = ((DynamicObject) go.getRenderable()).getAnimation().getId();
                             break;
